@@ -1,16 +1,3 @@
-/**
- * HomeScreen.js
- *
- * Redesigned with the same "Premium Service Card" aesthetic as the rest of the app:
- * — Deep navy (#1A3C6E) hero header
- * — Soft off-white (#F4F6FB) page background
- * — Gold (#F5A623) accent for highlights and stats
- * — White elevated cards with brand-coloured shadows
- * — Smooth fade+slide entrance animation
- *
- * ALL original logic is preserved:
- *  fetchCategories, onRefresh, getCategoryIcon, navigation calls, AuthContext
- */
 
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import {
@@ -49,7 +36,6 @@ const HomeScreen = ({ navigation }) => {
   const [refreshing,   setRefreshing]   = useState(false);
 
   // ── Entrance animation ────────────────────────────────────────────────────
-  // Fade + upward slide so the screen feels alive when it mounts
   const fadeAnim  = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(24)).current;
 
@@ -127,7 +113,7 @@ const HomeScreen = ({ navigation }) => {
       <View>
         {/* Time-aware greeting + username from AuthContext */}
         <Text style={styles.greeting}>
-          Hello, {user?.username || 'Guest'} 👋
+          Hello, {user?.username || 'Guest'} !!
         </Text>
         <Text style={styles.subGreeting}>
           {user?.user_type === 'CUSTOMER'
