@@ -30,32 +30,38 @@ const RegisterScreen = () => {
   const [userType, setUserType] = useState('CUSTOMER');
 
   const validateForm = () => {
-    if (!username || !email || !phoneNumber || !password || !rePassword) {
-      Alert.alert('Error', 'Please fill in all fields.');
-      return false;
-    }
+  if (!username || !email || !phoneNumber || !password || !rePassword) {
+    Alert.alert('Error', 'Please fill in all fields.');
+    return false;
+  }
 
-    if (!phoneNumber.startsWith('254')) {
-      Alert.alert('Error', 'Phone number must start with 254.');
-      return false;
-    }
+  if (!phoneNumber.startsWith('254') && !phoneNumber.startsWith('07')) {
+    Alert.alert('Error', 'Phone number must start with 254 or 07.');
+    return false;
+  }
 
-    if (password !== rePassword) {
-      Alert.alert('Error', 'Passwords do not match.');
-      return false;
-    }
+  if (password !== rePassword) {
+    Alert.alert('Error', 'Passwords do not match.');
+    return false;
+  }
 
-    if (password.length < 8) {
-      Alert.alert('Error', 'Password must be at least 8 characters.');
-      return false;
-    }
+  // Define the password strength rules using Regex
+  const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#])[A-Za-z\d@$!%*?&#]{8,}$/;
 
-    return true;
-  };
+  if (!passwordRegex.test(password)) {
+    Alert.alert(
+      'Weak Password',
+      'Password must be at least 8 characters long and contain at least one uppercase letter, one lowercase letter, one number, and one special character.'
+    );
+    return false;
+  }
 
-  const handleRegister = () => {
+  return true;
+};
+
+  // NEW: Logical adjustment to handle the context response
+  const handleRegister = async () => {
     if (!validateForm()) return;
-
 
     const payload = {
       username,
@@ -66,16 +72,24 @@ const RegisterScreen = () => {
       user_type: userType,
     };
 
-    console.log(payload);
+    const result = await register(payload);
 
-    register(payload);
+    if (result.success) {
+      // Registration was successful, toast is shown by context, move to login
+      navigation.navigate('Login');
+    } else {
+      // Extract and format errors like {"email": ["Already taken"]}
+      const errorMessages = Object.keys(result.errors)
+        .map(key => `${key.replace('_', ' ')}: ${result.errors[key]}`)
+        .join('\n');
+      
+      Alert.alert('Registration Error', errorMessages);
+    }
   };
 
   return (
     <SafeAreaProvider style={Styles.SafeAreaProvider}>
       <StatusBar barStyle="light-content" backgroundColor="#0066CC" />
-
-      {/* Background Decorator */}
       <View style={Styles.headerBackground}>
          <Image
              source={require('../../../assets/logo.png')}
@@ -88,10 +102,7 @@ const RegisterScreen = () => {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={Styles.container}
       >
-        <ScrollView 
-          contentContainerStyle={Styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-        >
+        <ScrollView contentContainerStyle={Styles.scrollContent} showsVerticalScrollIndicator={false}>
           <View style={Styles.card}>
             <View style={Styles.headerTextContainer}>
               <Text style={Styles.title}>Join Us Today</Text>
@@ -99,51 +110,45 @@ const RegisterScreen = () => {
             </View>
 
             <View style={Styles.formContainer}>
+              {/* Username Input */}
               <View style={Styles.inputContainer}>
                 <Text style={Styles.inputLabel}>Username</Text>
                 <TextInput
                   style={Styles.input}
                   placeholder="Enter your username"
-                  placeholderTextColor="#A0A0A0"
                   value={username}
                   onChangeText={setUsername}
                   autoCapitalize="none"
                 />
               </View>
 
+              {/* Email Input */}
               <View style={Styles.inputContainer}>
                 <Text style={Styles.inputLabel}>Email Address</Text>
                 <TextInput
                   style={Styles.input}
                   placeholder="Enter your email"
-                  placeholderTextColor="#A0A0A0"
                   value={email}
                   onChangeText={setEmail}
-                  autoCapitalize="none"
                   keyboardType="email-address"
+                  autoCapitalize="none"
                 />
               </View>
 
+              {/* Phone Input */}
               <View style={Styles.inputContainer}>
                 <Text style={Styles.inputLabel}>Phone Number</Text>
                 <TextInput
                   style={Styles.input}
                   placeholder="254..."
-                  placeholderTextColor="#A0A0A0"
                   value={phoneNumber}
                   onChangeText={setPhoneNumber}
                   keyboardType="phone-pad"
                 />
               </View>
 
-              <View style={Styles.sectionTitleContainer}>
-                <Text style={Styles.sectionTitle}>I am joining as a:</Text>
-              </View>
-
-              <RadioButton.Group
-                onValueChange={setUserType}
-                value={userType}
-              >
+              <Text style={Styles.sectionTitle}>I am joining as a:</Text>
+              <RadioButton.Group onValueChange={setUserType} value={userType}>
                 <View style={Styles.radioGroup}>
                    <TouchableOpacity 
                      style={[Styles.radioOption, userType === 'CUSTOMER' && Styles.radioOptionSelected]}
@@ -163,12 +168,12 @@ const RegisterScreen = () => {
                 </View>
               </RadioButton.Group>
 
+              {/* Password Inputs */}
               <View style={Styles.inputContainer}>
                 <Text style={Styles.inputLabel}>Password</Text>
                 <TextInput
                   style={Styles.input}
                   placeholder="Min 8 characters"
-                  placeholderTextColor="#A0A0A0"
                   value={password}
                   onChangeText={setPassword}
                   secureTextEntry
@@ -180,7 +185,6 @@ const RegisterScreen = () => {
                 <TextInput
                   style={Styles.input}
                   placeholder="Re-enter password"
-                  placeholderTextColor="#A0A0A0"
                   value={rePassword}
                   onChangeText={setRePassword}
                   secureTextEntry
@@ -191,7 +195,6 @@ const RegisterScreen = () => {
                 style={Styles.button}
                 onPress={handleRegister}
                 disabled={loading}
-                activeOpacity={0.8}
               >
                 <Text style={Styles.buttonText}>
                   {loading ? 'Creating Account...' : 'Create Account'}
@@ -206,13 +209,14 @@ const RegisterScreen = () => {
               </View>
             </View>
           </View>
-          {/* Spacer to ensure scrolling hits bottom nicely */}
           <View style={{ height: 30 }} />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaProvider>
   );
 };
+
+// ... Styles are defined below.
 
 const Styles = StyleSheet.create({
   SafeAreaProvider: {

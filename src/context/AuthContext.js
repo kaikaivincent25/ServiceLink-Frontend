@@ -1,6 +1,6 @@
 import React, { createContext, useEffect, useState } from 'react';
-import { Alert } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ToastAndroid, Platform, Alert } from 'react-native';
 
 import apiClient, { registerUser, loginUser, getMe } from '../api/client';
 
@@ -15,25 +15,18 @@ export const AuthProvider = ({ children }) => {
     restoreSession();
   }, []);
 
-  // Restore session from AsyncStorage
   const restoreSession = async () => {
     try {
       const accessToken = await AsyncStorage.getItem('accessToken');
-
       if (!accessToken) {
         setLoading(false);
         return;
       }
-
-      // IMPORTANT: inject token into axios BEFORE calling /me
       apiClient.defaults.headers.Authorization = `Bearer ${accessToken}`;
-
       const response = await getMe();
-
-      // response.data must be the actual user object
       setUser(response.data);
       setIsAuthenticated(true);
-    } catch (error) {
+    } catch {
       await AsyncStorage.multiRemove(['accessToken', 'refreshToken']);
       setUser(null);
       setIsAuthenticated(false);
@@ -42,55 +35,65 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Login user
   const login = async (username, password) => {
     try {
       setLoading(true);
-
       const data = await loginUser({ username, password });
-
-      // Expected shape: { access, refresh, user }
       const { access, refresh, user } = data;
 
-      // Persist tokens
       await AsyncStorage.setItem('accessToken', access);
       await AsyncStorage.setItem('refreshToken', refresh);
 
-      // Sync axios immediately
       apiClient.defaults.headers.Authorization = `Bearer ${access}`;
-
-      // Store ONLY the user object
       setUser(user);
       setIsAuthenticated(true);
+
+      return { success: true };
     } catch (error) {
-      console.log('STATUS:', error.response?.status);
-      console.log('DATA:', error.response?.data);
-      Alert.alert('Login Failed', 'Invalid username or password.');
+      return {
+        success: false,
+        message: error.response?.data?.detail || 'Invalid username or password.',
+      };
     } finally {
       setLoading(false);
     }
   };
 
-  // Register user
   const register = async (formData) => {
     try {
       setLoading(true);
-      await registerUser(formData);
+      const res = await registerUser(formData);
 
-      Alert.alert(
-        'Registration Successful',
-        'You can now log in with your credentials.'
-      );
+      // Show success only if the request actually succeeds
+      if (Platform.OS === 'android') {
+        ToastAndroid.show('Registration successful. Login now.', ToastAndroid.LONG);
+      } else {
+        Alert.alert("Success", "Registration successful. Login now.");
+
+      }
+
+      return { success: true, data: res };
+      console.log('Registration successful:', res);
     } catch (error) {
-      console.log('STATUS:', error.response?.status);
-      console.log('DATA:', error.response?.data);
-      Alert.alert('Registration Failed', 'Please check your details and try again.');
+      const status = error.response?.status;
+      const data = error.response?.data;
+
+      // Extract specific field errors (e.g., "email": ["This email is already taken"])
+      let errorMessages = {};
+      
+      if (status === 400 && data) {
+        // If the backend returns an object of errors, pass it to the UI
+        errorMessages = typeof data === 'object' ? data : { general: data };
+      } else {
+        errorMessages = { non_field_errors: 'Something went wrong. Please try again.' };
+      }
+
+      return { success: false, errors: errorMessages };
     } finally {
       setLoading(false);
     }
   };
 
-  // Logout
   const logout = async () => {
     await AsyncStorage.multiRemove(['accessToken', 'refreshToken']);
     apiClient.defaults.headers.Authorization = '';

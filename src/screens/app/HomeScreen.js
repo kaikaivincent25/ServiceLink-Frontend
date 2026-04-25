@@ -1,5 +1,4 @@
-
-import React, { useContext, useEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState, useMemo } from 'react';
 import {
   View,
   StyleSheet,
@@ -8,7 +7,8 @@ import {
   StatusBar,
   Dimensions,
   RefreshControl,
-  Animated,       // Entrance animation
+  Animated,
+  ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -25,33 +25,124 @@ import apiClient from '../../api/client';
 
 const { width } = Dimensions.get('window');
 
+// ── Design Tokens ─────────────────────────────────────────────────────────────
+const T = {
+  ink:        '#0F1923',
+  inkMid:     '#2C3E50',
+  inkLight:   '#5D7184',
+  cream:      '#FAF8F5',
+  creamDark:  '#F0EDE8',
+  gold:       '#C9922A',
+  goldLight:  '#FDF3E3',
+  goldMid:    '#F0C97A',
+  teal:       '#0D7377',
+  tealLight:  '#E0F4F5',
+  amber:      '#F4A24A',
+  amberLight: '#FEF3E2',
+  blue:       '#2B5BE5',
+  blueLight:  '#EAF0FF',
+  red:        '#D64045',
+  redLight:   '#FDECEA',
+  white:      '#FFFFFF',
+  border:     '#E8E2D9',
+  shadow:     '#0F1923',
+};
+
+// ── Staggered entrance helper ─────────────────────────────────────────────────
+const FadeSlideIn = ({ children, delay = 0, style }) => {
+  const opacity    = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(16)).current;
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(opacity,    { toValue: 1, duration: 430, delay, useNativeDriver: true }),
+      Animated.timing(translateY, { toValue: 0, duration: 430, delay, useNativeDriver: true }),
+    ]).start();
+  }, []);
+  return (
+    <Animated.View style={[{ opacity, transform: [{ translateY }] }, style]}>
+      {children}
+    </Animated.View>
+  );
+};
+
+// ── Compact stat tile (Provider) ──────────────────────────────────────────────
+const StatTile = ({ number, label, icon, color, bg, loading }) => (
+  <View style={[styles.statTile, { backgroundColor: bg }]}>
+    <View style={[styles.statIconRing, { borderColor: color + '44' }]}>
+      <MaterialCommunityIcons name={icon} size={18} color={color} />
+    </View>
+    {loading
+      ? <ActivityIndicator size="small" color={color} style={{ marginVertical: 3 }} />
+      : <Text style={[styles.statNumber, { color }]}>{number}</Text>
+    }
+    <Text style={styles.statLabel}>{label}</Text>
+  </View>
+);
+
+// ── Provider action card ──────────────────────────────────────────────────────
+const ActionCard = ({ iconName, iconBg, iconColor, title, subtitle, onPress, badgeCount }) => {
+  const scale = useRef(new Animated.Value(1)).current;
+  const onIn  = () => Animated.spring(scale, { toValue: 0.97, useNativeDriver: true, speed: 50 }).start();
+  const onOut = () => Animated.spring(scale, { toValue: 1,    useNativeDriver: true, speed: 50 }).start();
+
+  return (
+    <Animated.View style={{ transform: [{ scale }] }}>
+      <TouchableOpacity
+        style={styles.actionCard}
+        onPress={onPress}
+        onPressIn={onIn}
+        onPressOut={onOut}
+        activeOpacity={1}
+        disabled={!onPress}
+      >
+        <View style={[styles.actionIconBox, { backgroundColor: iconBg }]}>
+          <MaterialCommunityIcons name={iconName} size={22} color={iconColor} />
+        </View>
+        <View style={styles.actionContent}>
+          <Text style={styles.actionTitle}>{title}</Text>
+          <Text style={styles.actionSub}>{subtitle}</Text>
+        </View>
+        {badgeCount ? (
+          <View style={styles.notifBadge}>
+            <Text style={styles.notifBadgeText}>{badgeCount}</Text>
+          </View>
+        ) : (
+          <View style={styles.chevronBox}>
+            <MaterialCommunityIcons name="chevron-right" size={16} color={T.inkLight} />
+          </View>
+        )}
+      </TouchableOpacity>
+    </Animated.View>
+  );
+};
+
+// ═════════════════════════════════════════════════════════════════════════════
+// MAIN SCREEN
+// ═════════════════════════════════════════════════════════════════════════════
 const HomeScreen = ({ navigation }) => {
-  // ── Context ──────────────────────────────────────────────────────────────
   const { user } = useContext(AuthContext);
 
-  // ── State ─────────────────────────────────────────────────────────────────
-  const [categories,   setCategories]   = useState([]);
-  const [searchQuery,  setSearchQuery]  = useState('');
-  const [loading,      setLoading]      = useState(false);
-  const [refreshing,   setRefreshing]   = useState(false);
+  // ── State — ALL UNCHANGED ─────────────────────────────────────────────────
+  const [categories,  setCategories]  = useState([]);
+  const [jobs,        setJobs]        = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [loading,     setLoading]     = useState(false);
+  const [refreshing,  setRefreshing]  = useState(false);
 
-  // ── Entrance animation ────────────────────────────────────────────────────
+  // ── Animations ────────────────────────────────────────────────────────────
   const fadeAnim  = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(24)).current;
 
-  // ── Lifecycle ─────────────────────────────────────────────────────────────
+  // ── Lifecycle — UNCHANGED ─────────────────────────────────────────────────
   useEffect(() => {
-    // Only customers need the category list; providers see a dashboard
     if (user?.user_type === 'CUSTOMER') {
       fetchCategories();
     } else {
-      // Providers still get the entrance animation
-      triggerEntrance();
+      fetchJobs();
     }
   }, []);
 
-  // ── Helpers ───────────────────────────────────────────────────────────────
-  // Runs the parallel fade + slide animation
+  // ── Helpers — UNCHANGED ───────────────────────────────────────────────────
   const triggerEntrance = () => {
     Animated.parallel([
       Animated.timing(fadeAnim,  { toValue: 1, duration: 450, useNativeDriver: true }),
@@ -59,14 +150,13 @@ const HomeScreen = ({ navigation }) => {
     ]).start();
   };
 
-  // ── Data Fetching ─────────────────────────────────────────────────────────
-  // GET /api/services/categories/ — unchanged from original
+  // ── Data fetching — UNCHANGED ─────────────────────────────────────────────
   const fetchCategories = async () => {
     try {
       setLoading(true);
       const response = await apiClient.get('/api/services/categories/');
       setCategories(response.data);
-      triggerEntrance(); // Animate in once data is ready
+      triggerEntrance();
     } catch (error) {
       console.log('Failed to load categories');
     } finally {
@@ -75,160 +165,168 @@ const HomeScreen = ({ navigation }) => {
     }
   };
 
-  // Pull-to-refresh handler — sets refreshing flag then re-fetches
+  const fetchJobs = async () => {
+    try {
+      setLoading(true);
+      const response = await apiClient.get('/api/bookings/jobs/');
+      setJobs(response.data);
+      triggerEntrance();
+    } catch (error) {
+      console.log('Failed to load provider jobs', error);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
   const onRefresh = () => {
     setRefreshing(true);
-    fetchCategories();
+    if (user?.user_type === 'CUSTOMER') {
+      fetchCategories();
+    } else {
+      fetchJobs();
+    }
   };
 
-  // ── Category Icon Helper ──────────────────────────────────────────────────
-  // Maps category name keywords to MaterialCommunityIcons icon names
+  // ── Stats — UNCHANGED ─────────────────────────────────────────────────────
+  const providerStats = useMemo(() => ({
+    requested: jobs.filter(j => j.status === 'REQUESTED').length,
+    active:    jobs.filter(j => j.status === 'ACCEPTED').length,
+    completed: jobs.filter(j => j.status === 'COMPLETED').length,
+  }), [jobs]);
+
+  // ── Category icon — UNCHANGED ─────────────────────────────────────────────
   const getCategoryIcon = (name) => {
     const n = name.toLowerCase();
-    if (n.includes('clean'))                      return 'broom';
-    if (n.includes('repair') || n.includes('fix')) return 'tools';
-    if (n.includes('paint'))                      return 'format-paint';
+    if (n.includes('clean'))                           return 'broom';
+    if (n.includes('repair') || n.includes('fix'))     return 'tools';
+    if (n.includes('paint'))                           return 'format-paint';
     if (n.includes('move') || n.includes('transport')) return 'truck-delivery';
-    if (n.includes('garden'))                     return 'flower';
-    if (n.includes('plumb'))                      return 'pipe-wrench';
-    return 'briefcase-outline'; // Generic fallback
+    if (n.includes('garden'))                          return 'flower';
+    if (n.includes('plumb'))                           return 'pipe-wrench';
+    return 'briefcase-outline';
   };
 
-  // ── Filtered categories ───────────────────────────────────────────────────
-  // Recomputed on every render — filters by current search query
+  // ── Filtered categories — UNCHANGED ───────────────────────────────────────
   const filteredCategories = Array.isArray(categories)
     ? categories.filter(c =>
         c.name.toLowerCase().includes(searchQuery.toLowerCase())
       )
     : [];
 
-  // ══════════════════════════════════════════════════════════════════════════
-  // ── SUB-COMPONENTS
-  // ══════════════════════════════════════════════════════════════════════════
-
-  // ── Header ────────────────────────────────────────────────────────────────
-  // Sits inside the navy hero banner; shows greeting + avatar
+  // ─────────────────────────────────────────────────────────────────────────
+  // SHARED HEADER
+  // ─────────────────────────────────────────────────────────────────────────
   const Header = () => (
     <View style={styles.headerContainer}>
-      <View>
-        {/* Time-aware greeting + username from AuthContext */}
+      <View style={{ flex: 1 }}>
+        <Text style={styles.eyebrow}>
+          {user?.user_type === 'CUSTOMER' ? 'DISCOVER SERVICES' : 'YOUR DASHBOARD'}
+        </Text>
         <Text style={styles.greeting}>
-          Hello, {user?.username || 'Guest'} !!
+          Hello, {user?.username || 'Guest'} 👋
         </Text>
         <Text style={styles.subGreeting}>
           {user?.user_type === 'CUSTOMER'
-            ? 'What service do you need today?'
-            : 'Manage your business'}
+            ? 'What do you need done today?'
+            : "Here's what's happening"}
         </Text>
       </View>
 
-      {/* Avatar taps to Profile tab */}
       <TouchableOpacity
         onPress={() => navigation.navigate('Profile')}
         activeOpacity={0.8}
         style={styles.avatarBtn}
       >
         <Avatar.Text
-          size={44}
+          size={46}
           label={user?.username?.substring(0, 2).toUpperCase() || 'US'}
           style={styles.avatarStyle}
-          color="#1A3C6E"
-          labelStyle={{ fontWeight: '800' }}
+          color={T.ink}
+          labelStyle={{ fontWeight: '900', fontSize: 16 }}
         />
-        {/* Online indicator dot */}
         <View style={styles.onlineDot} />
       </TouchableOpacity>
     </View>
   );
 
-  // ── Customer View ─────────────────────────────────────────────────────────
-  // Shows searchbar + 2-column category grid
+  // ─────────────────────────────────────────────────────────────────────────
+  // CUSTOMER VIEW
+  // ─────────────────────────────────────────────────────────────────────────
   const CustomerView = () => {
-
-    // Each category card in the 2-column grid
-    const renderCategory = ({ item }) => (
-      <TouchableOpacity
-        style={styles.categoryCardWrapper}
-        onPress={() => navigation.navigate('CategoryListing', {
-          categoryId:   item.id,
-          categoryName: item.name,
-        })}
-        activeOpacity={0.85}
-      >
-        <Surface style={styles.categoryCard}>
-          {/* Coloured icon circle */}
-          <View style={styles.iconContainer}>
-            <MaterialCommunityIcons
-              name={getCategoryIcon(item.name)}
-              size={28}
-              color="#1A3C6E"
-            />
-          </View>
-          {/* Category name — truncates at 2 lines */}
-          <Text style={styles.categoryText} numberOfLines={2}>
-            {item.name}
-          </Text>
-          {/* Small arrow hint so card feels tappable */}
-          <MaterialCommunityIcons name="arrow-right" size={14} color="#B0C4DE" style={{ marginTop: 4 }} />
-        </Surface>
-      </TouchableOpacity>
+    const renderCategory = ({ item, index }) => (
+      <FadeSlideIn delay={100 + index * 50} style={{ width: (width - 52) / 2, marginBottom: 14 }}>
+        <TouchableOpacity
+          onPress={() => navigation.navigate('CategoryListing', {
+            categoryId: item.id, categoryName: item.name,
+          })}
+          activeOpacity={0.88}
+        >
+          <Surface style={styles.categoryCard}>
+            <View style={styles.categoryIconWrap}>
+              <MaterialCommunityIcons name={getCategoryIcon(item.name)} size={26} color={T.ink} />
+            </View>
+            <Text style={styles.categoryText} numberOfLines={2}>{item.name}</Text>
+            <View style={styles.categoryArrow}>
+              <MaterialCommunityIcons name="arrow-top-right" size={12} color={T.gold} />
+            </View>
+          </Surface>
+        </TouchableOpacity>
+      </FadeSlideIn>
     );
 
     return (
       <View style={styles.contentContainer}>
+        <FadeSlideIn delay={60}>
+          <View style={styles.searchContainer}>
+            <MaterialCommunityIcons name="magnify" size={18} color={T.inkLight} style={styles.searchIcon} />
+            <Searchbar
+              placeholder="Search for a service…"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              style={styles.searchBar}
+              inputStyle={styles.searchInput}
+              iconColor="transparent"
+              placeholderTextColor="#AAB4C8"
+            />
+          </View>
+        </FadeSlideIn>
 
-        {/* ── Search bar ──────────────────────────────────────────────── */}
-        {/*
-          Overlaps the navy header slightly (negative marginTop on contentContainer)
-          to give a "floating above the header" depth effect
-        */}
-        <View style={styles.searchContainer}>
-          <Searchbar
-            placeholder="Search for a service..."
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            style={styles.searchBar}
-            inputStyle={styles.searchInput}
-            iconColor="#1A3C6E"
-            placeholderTextColor="#AAB4C8"
-          />
-        </View>
+        <FadeSlideIn delay={100}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Explore Categories</Text>
+            {searchQuery.length > 0 && (
+              <View style={styles.resultBadge}>
+                <Text style={styles.resultBadgeText}>{filteredCategories.length} found</Text>
+              </View>
+            )}
+          </View>
+        </FadeSlideIn>
 
-        {/* ── Section header ───────────────────────────────────────────── */}
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Explore Categories</Text>
-          {/* Result count badge — only shown when searching */}
-          {searchQuery.length > 0 && (
-            <View style={styles.resultBadge}>
-              <Text style={styles.resultBadgeText}>{filteredCategories.length} found</Text>
-            </View>
-          )}
-        </View>
-
-        {/* ── Category grid ────────────────────────────────────────────── */}
         {loading && !refreshing ? (
-          <ActivityIndicator size="large" color="#1A3C6E" style={{ marginTop: 40 }} />
+          <View style={styles.loaderWrap}>
+            <ActivityIndicator size="large" color={T.gold} />
+            <Text style={styles.loaderText}>Loading…</Text>
+          </View>
         ) : (
           <FlatList
             data={filteredCategories}
             keyExtractor={(item) => item.id.toString()}
             renderItem={renderCategory}
-            numColumns={2}              // 2-column grid
+            numColumns={2}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.grid}
             columnWrapperStyle={styles.gridRow}
             refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={onRefresh}
-                colors={['#1A3C6E']}   // Android spinner colour
-                tintColor="#1A3C6E"    // iOS spinner colour
-              />
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[T.gold]} tintColor={T.gold} />
             }
             ListEmptyComponent={
               <View style={styles.emptyState}>
-                <MaterialCommunityIcons name="magnify-close" size={44} color="#CCC" />
-                <Text style={styles.emptyText}>No categories found.</Text>
+                <View style={styles.emptyIconBox}>
+                  <MaterialCommunityIcons name="magnify-close" size={32} color={T.gold} />
+                </View>
+                <Text style={styles.emptyTitle}>No categories found</Text>
+                <Text style={styles.emptyText}>Try a different search term.</Text>
               </View>
             }
           />
@@ -237,104 +335,104 @@ const HomeScreen = ({ navigation }) => {
     );
   };
 
-  // ── Provider View ─────────────────────────────────────────────────────────
-  // Shows stats row + quick action cards
+  // ─────────────────────────────────────────────────────────────────────────
+  // PROVIDER VIEW
+  // ─────────────────────────────────────────────────────────────────────────
   const ProviderView = () => (
-    <View style={styles.contentContainer}>
+    <ScrollView
+      contentContainerStyle={styles.providerContainer}
+      showsVerticalScrollIndicator={false}
+      refreshControl={
+        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[T.gold]} tintColor={T.gold} />
+      }
+    >
+      {/* Stats row */}
+      <FadeSlideIn delay={80}>
+        <View style={styles.statsRow}>
+          <StatTile number={providerStats.active}    label="Active"   icon="briefcase-check-outline" color={T.teal}  bg={T.tealLight}  loading={loading && !refreshing} />
+          <StatTile number={providerStats.requested} label="Pending"  icon="clock-outline"           color={T.amber} bg={T.amberLight} loading={loading && !refreshing} />
+          <StatTile number={providerStats.completed} label="Done"     icon="flag-checkered"          color={T.blue}  bg={T.blueLight}  loading={loading && !refreshing} />
+        </View>
+      </FadeSlideIn>
 
-      {/* ── Stats row ──────────────────────────────────────────────────── */}
-      {/*
-        Two stat cards side-by-side.
-        Mock data (12 gigs, 4.8 rating) — replace with real API data as needed.
-      */}
-      <View style={styles.statsRow}>
-
-        {/* Active Gigs stat */}
-        <Surface style={styles.statCard}>
-          <View style={[styles.statIconBox, { backgroundColor: '#EBF0FA' }]}>
-            <MaterialCommunityIcons name="briefcase-check-outline" size={22} color="#1A3C6E" />
+      {/* Rating banner — hardcoded until reviews API */}
+      <FadeSlideIn delay={140}>
+        <View style={styles.ratingBanner}>
+          <View style={styles.ratingLeft}>
+            <Text style={styles.ratingLabel}>PROVIDER RATING</Text>
+            <View style={styles.ratingStars}>
+              {[1,2,3,4,5].map(s => (
+                <MaterialCommunityIcons key={s} name={s <= 4 ? 'star' : 'star-half-full'} size={16} color={T.gold} />
+              ))}
+            </View>
+            <Text style={styles.ratingCaption}>Hardcoded · awaiting reviews API</Text>
           </View>
-          <Text style={styles.statNumber}>12</Text>
-          <Text style={styles.statLabel}>Active Gigs</Text>
-        </Surface>
-
-        {/* Rating stat — gold accent to match star colour */}
-        <Surface style={styles.statCard}>
-          <View style={[styles.statIconBox, { backgroundColor: '#FFF8EC' }]}>
-            <MaterialCommunityIcons name="star" size={22} color="#F5A623" />
+          <View style={styles.ratingScore}>
+            <Text style={styles.ratingNumber}>4.8</Text>
+            <Text style={styles.ratingOutOf}>/5</Text>
           </View>
-          <Text style={[styles.statNumber, { color: '#F5A623' }]}>4.8</Text>
-          <Text style={styles.statLabel}>Rating</Text>
-        </Surface>
+        </View>
+      </FadeSlideIn>
 
-        {/* Earnings stat */}
-        <Surface style={styles.statCard}>
-          <View style={[styles.statIconBox, { backgroundColor: '#E8F5E9' }]}>
-            <MaterialCommunityIcons name="cash" size={22} color="#2e7d32" />
-          </View>
-          <Text style={[styles.statNumber, { color: '#2e7d32' }]}>KES 0</Text>
-          <Text style={styles.statLabel}>Earnings</Text>
-        </Surface>
+      {/* Quick actions */}
+      <FadeSlideIn delay={180}>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Quick Actions</Text>
+        </View>
+      </FadeSlideIn>
 
-      </View>
+      <FadeSlideIn delay={220}>
+        <ActionCard
+          iconName="plus-circle-outline"
+          iconBg={T.goldLight}
+          iconColor={T.gold}
+          title="Create New Gig"
+          subtitle="Offer a new service to customers"
+          onPress={() => navigation.navigate('CreateGig')}
+        />
+      </FadeSlideIn>
 
-      {/* ── Quick actions section header ──────────────────────────────── */}
-      <Text style={styles.sectionTitle}>Quick Actions</Text>
+      <FadeSlideIn delay={270}>
+        <ActionCard
+          iconName="inbox-arrow-down-outline"
+          iconBg={T.amberLight}
+          iconColor={T.amber}
+          title="Incoming Requests"
+          subtitle="Check new job opportunities"
+          onPress={() => navigation.navigate('Jobs')}
+          badgeCount={providerStats.requested > 0 ? providerStats.requested : null}
+        />
+      </FadeSlideIn>
 
-      {/* ── Action: Create Gig ────────────────────────────────────────── */}
-      {/* Navigates to CreateGig screen */}
-      <ActionCard
-        iconName="plus-circle-outline"
-        iconBg="#EBF0FA"
-        iconColor="#1A3C6E"
-        title="Create New Gig"
-        subtitle="Offer a new service to customers"
-        onPress={() => navigation.navigate('CreateGig')}
-      />
-
-      {/* ── Action: Incoming Requests ─────────────────────────────────── */}
-      {/* Navigates to Jobs tab; shows a red badge with pending count */}
-      <ActionCard
-        iconName="inbox-arrow-down-outline"
-        iconBg="#FFF4E6"
-        iconColor="#FF9900"
-        title="Incoming Requests"
-        subtitle="Check new job opportunities"
-        onPress={() => navigation.navigate('Jobs')}
-        badgeCount={3}  // Replace with real unread count from API
-      />
-
-      {/* ── Action: Performance ───────────────────────────────────────── */}
-      {/* Placeholder — no navigation yet */}
-      <ActionCard
-        iconName="chart-line"
-        iconBg="#E8F5E9"
-        iconColor="#2e7d32"
-        title="Performance"
-        subtitle="View your earnings and stats"
-      />
-
-    </View>
+      <FadeSlideIn delay={320}>
+        <ActionCard
+          iconName="chart-line"
+          iconBg={T.tealLight}
+          iconColor={T.teal}
+          title="Performance"
+          subtitle="View your earnings and stats"
+        />
+      </FadeSlideIn>
+    </ScrollView>
   );
 
-  // ══════════════════════════════════════════════════════════════════════════
-  // ── MAIN RENDER
-  // ══════════════════════════════════════════════════════════════════════════
+  // ─────────────────────────────────────────────────────────────────────────
+  // RENDER
+  // ─────────────────────────────────────────────────────────────────────────
   return (
-    // SafeAreaView from react-native-safe-area-context — notch-aware
-    // Navy background colour fills the status bar region on tall phones
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="light-content" backgroundColor="#1A3C6E" />
+      <StatusBar barStyle="light-content" backgroundColor={T.ink} />
 
-      {/* Navy hero banner behind the header text */}
+      {/* Dark ink hero banner */}
       <View style={styles.heroBanner}>
-        {/* Decorative background circles */}
-        <View style={styles.heroCircle1} />
-        <View style={styles.heroCircle2} />
+        <View style={styles.ring1} />
+        <View style={styles.ring2} />
+        <View style={styles.ring3} />
+        <View style={styles.bannerAccentStripe} />
         <Header />
       </View>
 
-      {/* White rounded content panel — overlaps the banner slightly */}
+      {/* Cream body panel */}
       <Animated.View
         style={[
           styles.mainWrapper,
@@ -343,346 +441,188 @@ const HomeScreen = ({ navigation }) => {
       >
         {user?.user_type === 'CUSTOMER' ? <CustomerView /> : <ProviderView />}
       </Animated.View>
-
     </SafeAreaView>
   );
 };
 
-// ══════════════════════════════════════════════════════════════════════════
-// ── Reusable ActionCard component (Provider quick actions)
-// ══════════════════════════════════════════════════════════════════════════
-/**
- * ActionCard — a tappable row card used in the Provider quick actions list.
- *
- * Props:
- *  iconName   — MaterialCommunityIcons name
- *  iconBg     — background colour for the icon box
- *  iconColor  — icon tint colour
- *  title      — bold action title
- *  subtitle   — smaller description text
- *  onPress    — optional press handler
- *  badgeCount — optional red notification badge number
- */
-const ActionCard = ({ iconName, iconBg, iconColor, title, subtitle, onPress, badgeCount }) => (
-  <TouchableOpacity
-    style={styles.actionCard}
-    onPress={onPress}
-    activeOpacity={onPress ? 0.85 : 1} // Non-tappable cards don't animate
-    disabled={!onPress}
-  >
-    {/* Left coloured icon box */}
-    <View style={[styles.actionIconBox, { backgroundColor: iconBg }]}>
-      <MaterialCommunityIcons name={iconName} size={24} color={iconColor} />
-    </View>
-
-    {/* Centre text */}
-    <View style={styles.actionContent}>
-      <Text style={styles.actionTitle}>{title}</Text>
-      <Text style={styles.actionSub}>{subtitle}</Text>
-    </View>
-
-    {/* Right side: badge OR chevron */}
-    {badgeCount ? (
-      <View style={styles.notifBadge}>
-        <Text style={styles.notifBadgeText}>{badgeCount}</Text>
-      </View>
-    ) : (
-      <MaterialCommunityIcons name="chevron-right" size={22} color="#D0D8E8" />
-    )}
-  </TouchableOpacity>
-);
-
-// ─── Styles ───────────────────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────────────────────
+// STYLES
+// ─────────────────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
 
-  // ── Root ────────────────────────────────────────────────────────────────────
+  container: { flex: 1, backgroundColor: T.ink },
 
-  container: {
-    flex: 1,
-    // Navy fills the safe-area top region so notch area matches the hero banner
-    backgroundColor: '#1A3C6E',
-  },
-
-  // ── Hero Banner ─────────────────────────────────────────────────────────────
-
+  // ── Hero banner ───────────────────────────────────────────────────────────
   heroBanner: {
-    backgroundColor: '#1A3C6E',
-    paddingBottom: 28,     // Extra bottom so content panel overlaps it
-    overflow: 'hidden',    // Clips decorative circles
+    backgroundColor: T.ink,
+    paddingBottom: 34,
+    overflow: 'hidden',
   },
-  // Purely decorative depth circles inside the navy banner
-  heroCircle1: {
-    position: 'absolute',
-    width: 220,
-    height: 220,
-    borderRadius: 110,
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    top: -80,
-    right: -50,
+  ring1: {
+    position: 'absolute', width: 240, height: 240, borderRadius: 120,
+    borderWidth: 1, borderColor: 'rgba(201,146,42,0.10)', top: -90, right: -60,
   },
-  heroCircle2: {
-    position: 'absolute',
-    width: 130,
-    height: 130,
-    borderRadius: 65,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    bottom: -30,
-    left: 30,
+  ring2: {
+    position: 'absolute', width: 140, height: 140, borderRadius: 70,
+    borderWidth: 1, borderColor: 'rgba(201,146,42,0.07)', bottom: -40, left: 20,
+  },
+  ring3: {
+    position: 'absolute', width: 80, height: 80, borderRadius: 40,
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.04)', top: 10, left: width * 0.45,
+  },
+  bannerAccentStripe: {
+    position: 'absolute', bottom: 0, left: 0, right: 0,
+    height: 2, backgroundColor: 'rgba(201,146,42,0.25)',
   },
 
+  // Header
   headerContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 10,
-    zIndex: 10,   // Above decorative circles
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start',
+    paddingHorizontal: 22, paddingTop: 14, paddingBottom: 6, zIndex: 10,
+  },
+  eyebrow: {
+    fontSize: 9, fontWeight: '800',
+    color: '#F0C97A', letterSpacing: 3, marginBottom: 6,
   },
   greeting: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: 0.2,
+    fontSize: 24, fontWeight: '900',
+    color: T.white, letterSpacing: -0.4, marginBottom: 4,
   },
-  subGreeting: {
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.65)',
-    marginTop: 3,
-  },
-  avatarBtn: {
-    position: 'relative',
-  },
-  avatarStyle: {
-    backgroundColor: '#FFFFFF', // White avatar on navy background
-  },
+  subGreeting: { fontSize: 13, color: 'rgba(255,255,255,0.45)', letterSpacing: 0.1 },
+  avatarBtn:   { position: 'relative', marginTop: 4 },
+  avatarStyle: { backgroundColor: '#F0C97A' },
   onlineDot: {
-    // Small green dot in the bottom-right corner of the avatar
-    position: 'absolute',
-    bottom: 1,
-    right: 1,
-    width: 11,
-    height: 11,
-    borderRadius: 6,
-    backgroundColor: '#4CAF50',
-    borderWidth: 2,
-    borderColor: '#1A3C6E',
+    position: 'absolute', bottom: 1, right: 1,
+    width: 12, height: 12, borderRadius: 6,
+    backgroundColor: '#4CAF50', borderWidth: 2, borderColor: T.ink,
   },
 
-  // ── Main content panel ───────────────────────────────────────────────────────
-
+  // Main panel
   mainWrapper: {
     flex: 1,
-    backgroundColor: '#F4F6FB',
+    backgroundColor: T.cream,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     overflow: 'hidden',
-    // Negative marginTop pulls the panel up to overlap the navy banner
-    marginTop: -16,
-  },
-  contentContainer: {
-    flex: 1,
-    padding: 20,
-    paddingTop: 24,
+    marginTop: -18,
   },
 
-  // ── Search bar ───────────────────────────────────────────────────────────────
-
-  searchContainer: {
-    marginBottom: 22,
-  },
-  searchBar: {
-    elevation: 4,
-    borderRadius: 14,
-    backgroundColor: '#FFF',
-    height: 52,
-    shadowColor: '#1A3C6E',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-  },
-  searchInput: {
-    minHeight: 52,
-    fontSize: 14,
-    color: '#1A1A2E',
-  },
-
-  // ── Section header row ───────────────────────────────────────────────────────
-
+  // Shared
   sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
+    flexDirection: 'row', alignItems: 'center',
+    justifyContent: 'space-between', marginBottom: 14,
   },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#1A1A2E',
-    letterSpacing: 0.2,
-    marginBottom: 16,
+  sectionTitle: { fontSize: 15, fontWeight: '800', color: T.ink, letterSpacing: 0.1 },
+  loaderWrap:   { flex: 1, justifyContent: 'center', alignItems: 'center', paddingTop: 60, gap: 12 },
+  loaderText:   { fontSize: 13, color: T.inkLight },
+
+  // ── Customer ──────────────────────────────────────────────────────────────
+  contentContainer: { flex: 1, padding: 20, paddingTop: 22 },
+  searchContainer:  { marginBottom: 20, position: 'relative' },
+  searchIcon: { position: 'absolute', left: 14, top: 16, zIndex: 10 },
+  searchBar: {
+    borderRadius: 16, backgroundColor: T.white,
+    borderWidth: 1.5, borderColor: T.border,
+    height: 52, elevation: 0, paddingLeft: 30,
   },
+  searchInput: { fontSize: 14, color: T.ink, paddingLeft: 8 },
   resultBadge: {
-    backgroundColor: '#EBF0FA',
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 20,
+    backgroundColor: T.goldLight, borderWidth: 1,
+    borderColor: 'rgba(201,146,42,0.25)',
+    paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20,
   },
-  resultBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#1A3C6E',
-  },
+  resultBadgeText: { fontSize: 11, fontWeight: '700', color: T.gold },
 
-  // ── Category grid ────────────────────────────────────────────────────────────
-
-  grid: {
-    paddingBottom: 24,
-  },
-  gridRow: {
-    justifyContent: 'space-between', // Even spacing between columns
-  },
-  categoryCardWrapper: {
-    // Each card takes just under half the screen width with a small gap
-    width: (width - 52) / 2,
-    marginBottom: 14,
-  },
+  grid:    { paddingBottom: 28 },
+  gridRow: { justifyContent: 'space-between' },
   categoryCard: {
-    padding: 16,
-    borderRadius: 18,
-    backgroundColor: '#FFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    height: 138,
-    elevation: 3,
-    shadowColor: '#1A3C6E',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-  },
-  iconContainer: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#EBF0FA',  // Light navy tint for icon background
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  categoryText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1A1A2E',
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-
-  // ── Empty state ──────────────────────────────────────────────────────────────
-
-  emptyState: {
-    alignItems: 'center',
-    paddingVertical: 40,
-    gap: 10,
-  },
-  emptyText: {
-    textAlign: 'center',
-    color: '#AAA',
-    fontSize: 14,
-  },
-
-  // ── Provider stats row ───────────────────────────────────────────────────────
-
-  statsRow: {
-    flexDirection: 'row',
+    padding: 14, borderRadius: 20, backgroundColor: T.white,
+    alignItems: 'flex-start', height: 140,
+    elevation: 2, shadowColor: T.shadow,
+    shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.06, shadowRadius: 8,
+    borderWidth: 1, borderColor: T.border,
+    borderLeftWidth: 3, borderLeftColor: T.gold,
     justifyContent: 'space-between',
-    marginBottom: 26,
-    gap: 10,
   },
-  statCard: {
-    flex: 1,
-    backgroundColor: '#FFF',
-    borderRadius: 18,
-    padding: 14,
-    alignItems: 'center',
-    elevation: 3,
-    shadowColor: '#1A3C6E',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
+  categoryIconWrap: {
+    width: 46, height: 46, borderRadius: 13,
+    backgroundColor: T.creamDark,
+    justifyContent: 'center', alignItems: 'center',
   },
-  statIconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  statNumber: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#1A3C6E',
-    marginBottom: 2,
-  },
-  statLabel: {
-    fontSize: 11,
-    color: '#888',
-    fontWeight: '500',
-    textAlign: 'center',
+  categoryText: { fontSize: 13, fontWeight: '700', color: T.ink, lineHeight: 18 },
+  categoryArrow: {
+    alignSelf: 'flex-end', width: 24, height: 24, borderRadius: 8,
+    backgroundColor: T.goldLight, justifyContent: 'center', alignItems: 'center',
   },
 
-  // ── Action cards (Provider) ──────────────────────────────────────────────────
+  emptyState:   { alignItems: 'center', paddingTop: 50, gap: 10 },
+  emptyIconBox: {
+    width: 68, height: 68, borderRadius: 34,
+    backgroundColor: T.goldLight,
+    justifyContent: 'center', alignItems: 'center', marginBottom: 4,
+  },
+  emptyTitle: { fontSize: 16, fontWeight: '800', color: T.ink },
+  emptyText:  { fontSize: 13, color: T.inkLight, textAlign: 'center' },
+
+  // ── Provider ──────────────────────────────────────────────────────────────
+  providerContainer: { flexGrow: 1, padding: 20, paddingTop: 22, paddingBottom: 48 },
+
+  statsRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
+  statTile: {
+    flex: 1, alignItems: 'center', paddingVertical: 16, borderRadius: 18, gap: 4,
+    borderWidth: 1, borderColor: 'rgba(0,0,0,0.04)',
+    elevation: 1, shadowColor: T.shadow,
+    shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 6,
+  },
+  statIconRing: {
+    width: 36, height: 36, borderRadius: 18, borderWidth: 1.5,
+    justifyContent: 'center', alignItems: 'center', marginBottom: 2,
+  },
+  statNumber: { fontSize: 20, fontWeight: '900', letterSpacing: -0.3 },
+  statLabel:  { fontSize: 10, fontWeight: '600', color: T.inkLight, textTransform: 'uppercase', letterSpacing: 0.5 },
+
+  ratingBanner: {
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: T.white, borderRadius: 18,
+    padding: 16, marginBottom: 20,
+    borderWidth: 1, borderColor: T.border,
+    borderLeftWidth: 3, borderLeftColor: T.gold,
+    elevation: 1, shadowColor: T.shadow,
+    shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 6,
+  },
+  ratingLeft:    { flex: 1, gap: 4 },
+  ratingLabel:   { fontSize: 10, fontWeight: '800', color: T.inkLight, letterSpacing: 1.5 },
+  ratingStars:   { flexDirection: 'row', gap: 2 },
+  ratingCaption: { fontSize: 10, color: T.inkLight, fontStyle: 'italic' },
+  ratingScore:   { flexDirection: 'row', alignItems: 'baseline', gap: 2 },
+  ratingNumber:  { fontSize: 36, fontWeight: '900', color: T.ink, letterSpacing: -1 },
+  ratingOutOf:   { fontSize: 14, fontWeight: '700', color: T.inkLight },
 
   actionCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFF',
-    padding: 14,
-    borderRadius: 18,
-    marginBottom: 12,
-    elevation: 3,
-    shadowColor: '#1A3C6E',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.07,
-    shadowRadius: 8,
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: T.white, padding: 14, borderRadius: 18, marginBottom: 12,
+    borderWidth: 1, borderColor: T.border,
+    elevation: 1, shadowColor: T.shadow,
+    shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.04, shadowRadius: 6,
   },
   actionIconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 14,
+    width: 48, height: 48, borderRadius: 14,
+    justifyContent: 'center', alignItems: 'center', marginRight: 14,
   },
-  actionContent: {
-    flex: 1,
-  },
-  actionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#1A1A2E',
-    marginBottom: 2,
-  },
-  actionSub: {
-    fontSize: 12,
-    color: '#888',
-    lineHeight: 17,
+  actionContent: { flex: 1 },
+  actionTitle:   { fontSize: 14, fontWeight: '800', color: T.ink, marginBottom: 2, letterSpacing: 0.1 },
+  actionSub:     { fontSize: 12, color: T.inkLight, lineHeight: 17 },
+  chevronBox: {
+    width: 28, height: 28, borderRadius: 8,
+    backgroundColor: T.creamDark,
+    justifyContent: 'center', alignItems: 'center',
   },
   notifBadge: {
-    // Red notification count badge on the right side of Incoming Requests card
-    backgroundColor: '#FF3B30',
-    borderRadius: 10,
-    minWidth: 22,
-    height: 22,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 6,
+    backgroundColor: T.red, borderRadius: 10,
+    minWidth: 24, height: 24,
+    justifyContent: 'center', alignItems: 'center', paddingHorizontal: 7,
   },
-  notifBadgeText: {
-    color: '#FFF',
-    fontSize: 11,
-    fontWeight: '800',
-  },
+  notifBadgeText: { color: T.white, fontSize: 11, fontWeight: '900' },
 });
 
 export default HomeScreen;

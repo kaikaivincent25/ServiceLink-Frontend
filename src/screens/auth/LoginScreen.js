@@ -26,14 +26,20 @@ const LoginScreen = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
 
-  const handleLogin = () => {
+  const handleLogin = async () => {
     if (!username || !password) {
       Alert.alert('Error', 'Please fill in all fields');
       return;
     }
-    login(username, password);
+    
+    // Await the login function to get the returned object
+    const result = await login(username, password);
+    
+    // Check if the login failed and show the error message
+    if (!result.success) {
+      Alert.alert('Login Error', result.message);
+    }
   };
-
   return (
     <SafeAreaProvider style={Styles.SafeAreaProvider}>
       <StatusBar barStyle="light-content" backgroundColor="#0066CC" />
